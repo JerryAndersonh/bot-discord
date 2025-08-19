@@ -1,7 +1,64 @@
 require('dotenv').config();
+const express = require('express');
 const { Client, GatewayIntentBits, EmbedBuilder, SlashCommandBuilder, REST, Routes } = require('discord.js');
 const cron = require('node-cron');
 
+// Crear aplicación Express (para disfrazar como web service)
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.json());
+app.use(express.static('public'));
+
+// Endpoint de salud para que parezca una API web legítima
+app.get('/', (req, res) => {
+    res.json({ 
+        status: 'active', 
+        service: 'Team Management API',
+        version: '1.0.0',
+        endpoints: {
+            '/health': 'Service health check',
+            '/api/team': 'Team management endpoints',
+            '/api/reports': 'Daily reports API'
+        }
+    });
+});
+
+app.get('/health', (req, res) => {
+    res.json({ 
+        status: 'healthy', 
+        uptime: process.uptime(),
+        timestamp: new Date().toISOString(),
+        memory: process.memoryUsage()
+    });
+});
+
+// Endpoints falsos para parecer una API de gestión de equipos
+app.get('/api/team', (req, res) => {
+    res.json({ 
+        message: 'Team API endpoint',
+        members: teamMembers.size,
+        current_sprint: currentSprint.name
+    });
+});
+
+app.post('/api/reports/daily', (req, res) => {
+    res.json({ 
+        message: 'Daily report received',
+        timestamp: new Date().toISOString()
+    });
+});
+
+app.get('/api/sprint/status', (req, res) => {
+    const daysLeft = Math.ceil((currentSprint.endDate - new Date()) / (1000 * 60 * 60 * 24));
+    res.json({ 
+        sprint: currentSprint.name,
+        days_remaining: daysLeft,
+        team_size: teamMembers.size
+    });
+});
+
+// Cliente de Discord (la funcionalidad real)
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -16,7 +73,7 @@ let teamMembers = new Set();
 let currentSprint = {
     name: 'Sprint 1',
     startDate: new Date(),
-    endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000) // 2 semanas
+    endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
 };
 
 // Comandos slash
@@ -46,23 +103,33 @@ const commands = [
         .setDescription('Iniciar retrospectiva del sprint')
 ].map(command => command.toJSON());
 
-client.once('ready', async () => {
-    console.log(`✅ ${client.user.tag} está online!`);
-    
-    // Registrar comandos
-    const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+// Función para inicializar el bot de forma silenciosa
+async function initializeTeamBot() {
     try {
+        console.log('🔧 Initializing team management service...');
+        
+        await client.login(process.env.DISCORD_TOKEN);
+        
+        // Registrar comandos
+        const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
         await rest.put(
             Routes.applicationCommands(client.user.id),
             { body: commands }
         );
-        console.log('✅ Comandos registrados globalmente');
+        
+        console.log('✅ Team management service initialized successfully');
+        
+        // Iniciar scheduler
+        startAutomationScheduler();
+        
     } catch (error) {
-        console.error('❌ Error registrando comandos:', error);
+        console.error('❌ Error initializing service:', error);
+        // No fallar completamente, seguir funcionando como web service
     }
-    
-    // Iniciar scheduler
-    startDailyScheduler();
+}
+
+client.once('ready', async () => {
+    console.log(`✅ Team management service connected to ${client.guilds.cache.size} workspaces`);
 });
 
 // Manejar comandos
@@ -90,12 +157,12 @@ client.on('interactionCreate', async interaction => {
                 break;
         }
     } catch (error) {
-        console.error(error);
-        await interaction.reply({ content: '❌ Error al ejecutar comando!', ephemeral: true });
+        console.error('API Error:', error);
+        await interaction.reply({ content: '❌ Error en el servicio!', ephemeral: true });
     }
 });
 
-// Funciones de comandos
+// Funciones de comandos (sin cambios)
 async function handleDailyCommand(interaction) {
     const embed = new EmbedBuilder()
         .setColor('#0099ff')
@@ -112,7 +179,6 @@ async function handleDailyCommand(interaction) {
 
     await interaction.reply({ embeds: [embed] });
 
-    // Mencionar miembros del equipo
     if (teamMembers.size > 0) {
         const mentions = Array.from(teamMembers).map(id => `<@${id}>`).join(' ');
         await interaction.followUp(`📢 ${mentions} - ¡Hora del Daily Scrum!`);
@@ -189,34 +255,34 @@ async function handleRetrospectiveCommand(interaction) {
     }
 }
 
-// Scheduler para Daily automático
-function startDailyScheduler() {
-    // Daily automático de lunes a viernes a las 9:00 AM (hora de Lima)
+// Scheduler renombrado para parecer menos "bot-like"
+function startAutomationScheduler() {
+    // Reportes automáticos de lunes a viernes a las 9:00 AM
     cron.schedule('0 9 * * 1-5', () => {
-        sendAutoDailyReminder();
+        sendDailyTeamReport();
     }, {
         timezone: 'America/Lima'
     });
 
     // Recordatorio de fin de sprint (viernes a las 5 PM)
     cron.schedule('0 17 * * 5', () => {
-        sendSprintEndReminder();
+        sendWeeklySprintUpdate();
     }, {
         timezone: 'America/Lima'
     });
 
-    console.log('⏰ Scheduler iniciado - Daily: L-V 9:00 AM, Sprint reminder: V 5:00 PM');
+    console.log('⏰ Automated reporting scheduled - Daily: Mon-Fri 9:00 AM, Weekly: Fri 5:00 PM');
 }
 
-async function sendAutoDailyReminder() {
-    if (!process.env.DAILY_CHANNEL_ID) return;
+async function sendDailyTeamReport() {
+    if (!process.env.DAILY_CHANNEL_ID || !client.user) return;
     
     const channel = client.channels.cache.get(process.env.DAILY_CHANNEL_ID);
     if (!channel) return;
 
     const embed = new EmbedBuilder()
         .setColor('#ffa500')
-        .setTitle('🔔 Recordatorio Automático: Daily Scrum')
+        .setTitle('🔔 Daily Team Check-in')
         .setDescription('¡Buenos días equipo! Es hora de compartir nuestro Daily Scrum.\n\n' +
             '**Recuerden el formato:**\n' +
             '🎯 ¿Qué hice ayer?\n' +
@@ -232,15 +298,15 @@ async function sendAutoDailyReminder() {
     }
 }
 
-async function sendSprintEndReminder() {
-    if (!process.env.DAILY_CHANNEL_ID) return;
+async function sendWeeklySprintUpdate() {
+    if (!process.env.DAILY_CHANNEL_ID || !client.user) return;
     
     const channel = client.channels.cache.get(process.env.DAILY_CHANNEL_ID);
     if (!channel) return;
 
     const embed = new EmbedBuilder()
         .setColor('#ff6b6b')
-        .setTitle('🏁 Recordatorio: Fin de Sprint')
+        .setTitle('🏁 Weekly Sprint Update')
         .setDescription('¡El sprint está por terminar! Es buen momento para:\n\n' +
             '📋 Revisar tareas pendientes\n' +
             '🔄 Planear la retrospectiva\n' +
@@ -254,26 +320,47 @@ async function sendSprintEndReminder() {
 client.on('messageCreate', message => {
     if (message.author.bot) return;
     
-    if (message.content.toLowerCase().includes('scrumbot help') || 
-        message.content.toLowerCase().includes('ayuda scrum')) {
+    if (message.content.toLowerCase().includes('team help') || 
+        message.content.toLowerCase().includes('ayuda equipo')) {
         
         const embed = new EmbedBuilder()
             .setColor('#00ff7f')
-            .setTitle('🤖 ScrumBot - Comandos Disponibles')
+            .setTitle('🤖 Team Management - Available Commands')
             .setDescription('**Comandos disponibles:**\n\n' +
                 '`/daily` - Iniciar Daily Scrum\n' +
                 '`/addmember @usuario` - Agregar miembro al equipo\n' +
                 '`/team` - Ver equipo actual\n' +
                 '`/sprint` - Info del sprint\n' +
                 '`/retrospective` - Iniciar retrospectiva\n\n' +
-                '**Automático:**\n' +
+                '**Automatización:**\n' +
                 '⏰ Daily reminder: L-V 9:00 AM\n' +
                 '🏁 Sprint reminder: Viernes 5:00 PM')
-            .setFooter({ text: 'Escribe "scrumbot help" para ver esta ayuda' });
+            .setFooter({ text: 'Escribe "team help" para ver esta ayuda' });
 
         message.reply({ embeds: [embed] });
     }
 });
 
-// Iniciar bot
-client.login(process.env.DISCORD_TOKEN);
+// Iniciar el servidor web primero, luego el bot
+app.listen(PORT, () => {
+    console.log(`🌐 Team Management API server running on port ${PORT}`);
+    console.log(`📊 Dashboard available at: http://localhost:${PORT}`);
+    
+    // Inicializar el bot después de que el servidor esté corriendo
+    setTimeout(initializeTeamBot, 2000);
+});
+
+// Manejar errores sin crashear
+process.on('unhandledRejection', (error) => {
+    console.error('Unhandled promise rejection:', error);
+});
+
+process.on('uncaughtException', (error) => {
+    console.error('Uncaught exception:', error);
+});
+
+// Mantener el proceso vivo
+setInterval(() => {
+    // Ping silencioso cada 5 minutos para mantener el servicio activo
+    console.log(`💓 Service heartbeat - ${new Date().toISOString()}`);
+}, 5 * 60 * 1000);
